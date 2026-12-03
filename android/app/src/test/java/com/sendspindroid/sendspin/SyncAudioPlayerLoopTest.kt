@@ -822,6 +822,21 @@ class SyncAudioPlayerLoopTest {
     }
 
     @Test
+    fun `what a restart is off by is resynced in one shot`() {
+        steadyPlay(nowUs + 400_000L, count = 400)
+        timeFilter.setUserSyncOffsetMs(800.0)
+        tickUntilRealigning()
+        tickUntilPlaying(maxTicks = 200)
+        val resyncs = player.getStats().syncCorrections
+
+        timeFilter.setUserSyncOffsetMs(805.0)
+        repeat(100) { tick() }
+
+        assertEquals(resyncs + 1, player.getStats().syncCorrections)
+        assertTrue("sync error ${player.getSyncErrorUs()}us", kotlin.math.abs(player.getSyncErrorUs()) < 1_000L)
+    }
+
+    @Test
     fun `resume after a pause realigns the queue through start gating`() {
         val firstServerTimeUs = nowUs + 400_000L
         queueNumberedStream(firstServerTimeUs, count = 400)
@@ -1273,9 +1288,10 @@ class SyncAudioPlayerLoopTest {
 
     // Seen on the Living Room Shield (11-07, 11-14): every ~0.6 s a one-shot
     // resync of ~5 ms, alternately dropping and inserting, for hours.
-    // Modelled as a timestamp off by 5 ms whose sign flips after each
+    // Upstream now soft-corrects up to 50 ms (#383), so a one-shot needs more:
+    // modelled as a timestamp off by 60 ms whose sign flips after each
     // one-shot resync.
-    private var faultShiftNs = 5_000_000L
+    private var faultShiftNs = 60_000_000L
 
     private fun oneShots(): Long = player.getStats().syncCorrections - player.getStats().reanchorCount
 
@@ -1296,7 +1312,7 @@ class SyncAudioPlayerLoopTest {
     // quiet before the next pair. True if both resyncs happened.
     private fun flipPair(): Boolean {
         val before = oneShots()
-        for (shiftNs in longArrayOf(5_000_000L, -5_000_000L)) {
+        for (shiftNs in longArrayOf(60_000_000L, -60_000_000L)) {
             val seen = oneShots()
             var ticks = 0
             while (oneShots() == seen && ticks++ < 300) tick(timestampShiftNs = shiftNs)
@@ -1353,9 +1369,9 @@ class SyncAudioPlayerLoopTest {
     fun `alternating one-shot resyncs far apart are not an oscillation`() {
         steadyPlay(nowUs + 400_000L, count = 3_000)
 
-        // Real 3 ms steps, alternating, 3 s apart: each is corrected once
+        // Real 60 ms steps, alternating, 3 s apart: each is corrected once
         repeat(8) {
-            timeFilter.setUserSyncOffsetMs(if (it % 2 == 0) 3.0 else 0.0)
+            timeFilter.setUserSyncOffsetMs(if (it % 2 == 0) 60.0 else 0.0)
             repeat(300) { tick() }
         }
 
@@ -1388,7 +1404,7 @@ class SyncAudioPlayerLoopTest {
         repeat(100) { tick() }
         val before = oneShots()
 
-        timeFilter.setUserSyncOffsetMs(3.0)
+        timeFilter.setUserSyncOffsetMs(60.0)
         repeat(300) { tick() }
 
         assertEquals("one-shot resyncs", before + 1, oneShots())
