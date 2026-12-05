@@ -51,9 +51,8 @@ data class PlaybackState(
 
     /**
      * For title/artist/album null keeps the current value and "" clears it.
-     * Fork: artwork and total tracks survive an empty value, ancillaries clear
-     * on a new track, and a new track's position 0 leaves positionUpdatedAt 0
-     * (the "no anchor yet" sentinel the TV progress rail reads).
+     * Fork: artwork and total tracks survive an empty value, and ancillaries
+     * clear on a new track. Every position is stamped, 0 included.
      *
      * [albumTrack] is the spec's `track` (roles/metadata/v1.md, the track
      * number on the album); the fork wire's `album_track` takes precedence.
@@ -147,16 +146,11 @@ data class PlaybackState(
             // same-track refresh; a new track takes what it was given.
             durationMs = if (durationMs > 0 || isNewTrack) durationMs else this.durationMs,
             positionMs = positionMs,
-            // positionUpdatedAt: stamp when positionMs > 0 (real anchor),
-            // zero on a new track with positionMs == 0 (interpolatedPositionMs
-            // / ProgressRail use 0 as the "no real anchor yet" sentinel and
-            // would otherwise leak the prior track's elapsed time into the
-            // new track's display), preserve on same-track refresh.
-            positionUpdatedAt = when {
-                positionMs > 0 -> Platform.elapsedRealtimeMs()
-                isNewTrack -> 0L
-                else -> this.positionUpdatedAt
-            },
+            // Stamped for every position, zero included (upstream 57587985):
+            // a track that starts now is at 0 now. The fork used to leave 0
+            // unstamped, which the TV ProgressRail reads as "no frame yet", so
+            // a first track Music Assistant anchors at 0 held 0:00 (HW-383).
+            positionUpdatedAt = Platform.elapsedRealtimeMs(),
             playbackSpeed = playbackSpeed
         )
     }

@@ -536,50 +536,36 @@ class PlaybackStateTest {
     }
 
     @Test
-    fun withMetadata_zeroPosition_doesNotStampPositionUpdatedAt() {
-        // Simulates initial metadata for a new track: positionMs=0 should not
-        // stamp positionUpdatedAt, preventing phantom progress in interpolation.
-        val state = PlaybackState(positionUpdatedAt = 0L)
-        val updated = state.withMetadata(
-            title = "New Track", artist = null, albumArtist = null, album = null, artworkUrl = null,
-            year = null, albumTrack = null, queueTrack = null, totalTracks = null,
-            durationMs = 180000, positionMs = 0
-        )
-        assertEquals(0L, updated.positionUpdatedAt)
-    }
-
-    @Test
-    fun withMetadata_zeroPosition_preservesExistingTimestamp() {
-        // Same-track refresh with positionMs=0 (server sometimes omits position
-        // in follow-up frames). Preserves the prior anchor so interpolation
-        // continues without resetting to zero.
-        val state = PlaybackState(positionUpdatedAt = 5_000L)
-        val updated = state.withMetadata(
-            title = null, artist = null, albumArtist = null, album = null, artworkUrl = null,
-            year = null, albumTrack = null, queueTrack = null, totalTracks = null,
-            durationMs = 0, positionMs = 0
-        )
-        assertEquals(5_000L, updated.positionUpdatedAt)
-    }
-
-    @Test
-    fun withMetadata_newTrackZeroPosition_zeroesOutTimestamp() {
-        // New track + positionMs=0 zeroes the anchor so interpolatedPositionMs
-        // / ProgressRail's "no real anchor" guard short-circuits to positionMs.
-        // Without this, the prior track's positionUpdatedAt would leak: a
-        // freshly-loaded track would briefly display elapsed-since-prior-anchor
-        // instead of 0.
-        val state = PlaybackState(title = "Old", positionUpdatedAt = 5_000L)
+    fun withMetadata_newTrackZeroPosition_stampsPositionUpdatedAt() {
+        // A server/state position is an anchor even when it is 0: a track that
+        // starts now is at 0 now (HW-383). Upstream 57587985 stamps every
+        // position. Left at 0, the TV ProgressRail read "no frame yet" and held
+        // 0:00 for the whole first track. Stamping also keeps the prior
+        // track's anchor from leaking into the new track's display.
+        val state = PlaybackState(title = "Old", positionMs = 95_000L, positionUpdatedAt = 5_000L)
         val updated = state.withMetadata(
             title = "New", artist = null, albumArtist = null, album = null, artworkUrl = null,
             year = null, albumTrack = null, queueTrack = null, totalTracks = null,
             durationMs = 180000, positionMs = 0
         )
-        assertEquals(0L, updated.positionUpdatedAt)
-        // And interpolation now returns the raw positionMs rather than counting
-        // up from a stale anchor.
+        // Platform.elapsedRealtimeMs() is mocked to return 10_000L
+        assertEquals(10_000L, updated.positionUpdatedAt)
         val playing = updated.copy(playbackState = PlaybackStateType.PLAYING)
         assertEquals(0L, playing.interpolatedPositionMs)
+    }
+
+    @Test
+    fun withMetadata_sameTrackZeroPosition_restampsPositionUpdatedAt() {
+        // Music Assistant publishes a track's start as position 0 at the start
+        // time, then again once the audio is heard (HW-383). The second frame
+        // is the same track at 0 and must still re-anchor.
+        val state = PlaybackState(title = "Song", positionUpdatedAt = 0L)
+        val updated = state.withMetadata(
+            title = "Song", artist = null, albumArtist = null, album = null, artworkUrl = null,
+            year = null, albumTrack = null, queueTrack = null, totalTracks = null,
+            durationMs = 180000, positionMs = 0, playbackSpeed = 1000
+        )
+        assertEquals(10_000L, updated.positionUpdatedAt)
     }
 
     @Test
@@ -596,8 +582,8 @@ class PlaybackStateTest {
             durationMs = 180000, positionMs = 0
         )
 
-        // positionUpdatedAt should be 0, so interpolation returns raw positionMs
-        assertEquals(0L, updated.positionUpdatedAt)
+        // Stamped at 0 (HW-383): interpolation starts from 0 now, not from uptime
+        assertEquals(10_000L, updated.positionUpdatedAt)
         assertEquals(0L, updated.interpolatedPositionMs)
     }
 }
