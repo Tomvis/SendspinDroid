@@ -224,16 +224,19 @@
         </receiver>
 
         <!--
-            BootReceiver: Auto-start PlaybackService on device boot
+            BootReceiver: Auto-start PlaybackService on device boot, and after an
+              update of the app, which kills the running service
             - Only active when user enables "Auto-start on boot" in settings
             - Connects to the configured default server without launching UI
-            - Handles BOOT_COMPLETED only, which only the system can send
+            - Handles BOOT_COMPLETED and MY_PACKAGE_REPLACED only, which only the
+              system can send
         -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

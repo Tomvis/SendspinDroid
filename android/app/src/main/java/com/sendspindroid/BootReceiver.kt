@@ -15,15 +15,17 @@ import com.sendspindroid.playback.NotificationHelper
 import com.sendspindroid.playback.PlaybackService
 
 /**
- * Receives BOOT_COMPLETED broadcast and resumes auto-connect if the user
- * opted in.
+ * Receives BOOT_COMPLETED and MY_PACKAGE_REPLACED broadcasts and resumes
+ * auto-connect if the user opted in. An update of the app kills it, and the
+ * player with it, until something starts the service again.
  *
  * On Android 14 and below, the service is started directly via
  * `startForegroundService`. On Android 15+ that path is disallowed for
- * mediaPlayback foreground services (`ForegroundServiceStartNotAllowed
+ * mediaPlayback foreground services on boot (`ForegroundServiceStartNotAllowed
  * Exception`); instead a notification is posted that, when tapped,
  * launches the same auto-connect intent. The user's tap is treated as
- * user-initiated and bypasses the boot-time restriction.
+ * user-initiated and bypasses the boot-time restriction. After an update
+ * there is no such restriction, and the service is started directly.
  *
  * Opt-in only: requires both the "Auto-start on boot" setting and a
  * default server. Does not launch any UI.
@@ -35,11 +37,12 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        // BOOT_COMPLETED only. The receiver is exported, and BOOT_COMPLETED
-        // is a broadcast only the system can send; QUICKBOOT_POWERON (old HTC
-        // fast boots) is not protected, so any app could send it to start a
-        // connection.
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        // These two only. The receiver is exported, and they are broadcasts
+        // only the system can send; QUICKBOOT_POWERON (old HTC fast boots) is
+        // not protected, so any app could send it to start a connection.
+        val booted = intent.action == Intent.ACTION_BOOT_COMPLETED
+        if (!booted && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val needsTap = booted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
 
         UserSettings.initialize(context)
         UnifiedServerRepository.initialize(context)
@@ -55,7 +58,7 @@ class BootReceiver : BroadcastReceiver() {
             // Advertising is the service's own state: started, it listens
             // and waits for a server. There is no server to connect to.
             val serviceIntent = Intent(context, PlaybackService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            if (needsTap) {
                 Log.i(TAG, "Auto-start on boot: posting tap-to-listen notification")
                 postResumeNotification(context, serviceIntent, context.getString(R.string.boot_tap_to_listen))
             } else {
@@ -76,7 +79,7 @@ class BootReceiver : BroadcastReceiver() {
             putExtra(PlaybackService.EXTRA_SERVER_ID, defaultServer.id)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        if (needsTap) {
             Log.i(TAG, "Auto-start on boot: posting tap-to-resume notification for ${defaultServer.name}")
             postResumeNotification(context, serviceIntent, "Tap to connect to ${defaultServer.name}")
         } else {

@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 
 /**
  * BootReceiver is exported, so any app can send it a broadcast. It acts on
- * BOOT_COMPLETED only, which only the system can send.
+ * BOOT_COMPLETED and MY_PACKAGE_REPLACED only, which only the system can send.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -69,6 +69,23 @@ class BootReceiverTest {
         val started = nextStartedService()
         assertEquals(PlaybackService.ACTION_AUTO_CONNECT, started?.action)
         assertEquals(defaultServer.id, started?.getStringExtra(PlaybackService.EXTRA_SERVER_ID))
+    }
+
+    @Test
+    fun `an update of the app, which kills it, connects to the default server again`() {
+        receive(Intent.ACTION_MY_PACKAGE_REPLACED)
+
+        assertEquals(PlaybackService.ACTION_AUTO_CONNECT, nextStartedService()?.action)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `on Android 15 the service is started after an update but not on boot`() {
+        receive(Intent.ACTION_BOOT_COMPLETED)
+        assertNull(nextStartedService())
+
+        receive(Intent.ACTION_MY_PACKAGE_REPLACED)
+        assertEquals(PlaybackService.ACTION_AUTO_CONNECT, nextStartedService()?.action)
     }
 
     @Test
