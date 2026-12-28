@@ -84,10 +84,7 @@ class TvShellTest {
         composeTestRule.onNodeWithText("Now Playing").assertIsFocused()
     }
 
-    @Test
-    // An Arabic locale lays the app out right to left; its strings stay English
-    @Config(qualifiers = "+ar")
-    fun `in a right-to-left layout right from the screen opens the menu, at the right edge`() {
+    private fun showRightToLeftShell() {
         composeTestRule.setContent {
             SendSpinTheme {
                 TvShell(
@@ -103,12 +100,33 @@ class TvShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    // An Arabic locale lays the app out right to left; its strings stay English
+    @Config(qualifiers = "+ar")
+    fun `in a right-to-left layout right from the screen opens the menu, at the right edge`() {
+        showRightToLeftShell()
         composeTestRule.onNodeWithText("Previous").requestFocus()
 
         composeTestRule.onNodeWithText("Previous").performKeyInput { pressKey(Key.DirectionRight) }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("Now Playing").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "+ar")
+    fun `in a right-to-left layout the screen's own entry returns focus to the screen`() {
+        showRightToLeftShell()
+        composeTestRule.onNodeWithText("Previous").requestFocus()
+        pressBack()
+        composeTestRule.onNodeWithText("Now Playing").assertIsFocused()
+
+        composeTestRule.onNodeWithText("Now Playing").performKeyInput { pressKey(Key.DirectionCenter) }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Previous").assertIsFocused()
     }
 
     @Test

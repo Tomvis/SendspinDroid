@@ -118,7 +118,9 @@ fun TvShell(
     val homeEntry = remember { FocusRequester() }
     // D-pad toward the menu: Left, or Right in a right-to-left layout, where
     // the menu is at the right edge
-    val towardMenu = if (LocalLayoutDirection.current == LayoutDirection.Rtl) FocusDirection.Right else FocusDirection.Left
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val towardMenu = if (rtl) FocusDirection.Right else FocusDirection.Left
+    val towardScreen = if (rtl) FocusDirection.Left else FocusDirection.Right
     // The drawer opens on any focus it gains, but only D-pad toward the menu
     // is the user going into it. The platform puts focus there too when it
     // picks a control itself, as when the focused control goes.
@@ -130,12 +132,12 @@ fun TvShell(
         homeEntry.requestFocus()
         drawerState.setValue(DrawerValue.Open)
     }
-    // As D-pad Right does. Restoring what had focus on the screen would need a
-    // focusRestorer on each lazy list: with one only around the screen,
-    // Compose 1.12 puts focus on the list's top visible row, not the one that
-    // had it.
+    // As D-pad toward the screen does. Restoring what had focus on the screen
+    // would need a focusRestorer on each lazy list: with one only around the
+    // screen, Compose 1.12 puts focus on the list's top visible row, not the
+    // one that had it.
     val closeMenu: () -> Unit = {
-        if (!focusManager.moveFocus(FocusDirection.Right)) drawerState.setValue(DrawerValue.Closed)
+        if (!focusManager.moveFocus(towardScreen)) drawerState.setValue(DrawerValue.Closed)
     }
 
     // Back first takes the user to the menu, and only Back there leaves:
