@@ -229,6 +229,10 @@ class SyncAudioPlayer(
         // Buffer configuration
         private const val BUFFER_SIZE_MULTIPLIER = 4  // Multiplier for minimum buffer size
 
+        // A track that failed is replaced at most this often: an output that
+        // is being renegotiated can refuse a new one for a while
+        private const val SINK_REBUILD_INTERVAL_US = 1_000_000L
+
         // An AudioTimestamp older than this means the track has stalled (underrun)
         private const val TIMESTAMP_MAX_AGE_US = 100_000L
 
@@ -337,6 +341,13 @@ class SyncAudioPlayer(
 
     // Audio output
     private var audioSink: AudioSink? = null
+    private var sinkBufferSize = 0
+
+    // A write to the track failed; the playback loop replaces the track before
+    // it does anything else (see rebuildSink). Audio thread only.
+    private var sinkFailed = false
+    private var lastSinkRebuildAtUs: Long? = null
+
     private val isPlaying = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
 
@@ -541,6 +552,7 @@ class SyncAudioPlayer(
         val minBufferSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, encoding)
         // Use larger buffer for scheduling headroom
         val bufferSize = maxOf(minBufferSize * BUFFER_SIZE_MULTIPLIER, sampleRate * bytesPerFrame) // ~1 second
+        sinkBufferSize = bufferSize
 
         try {
             audioSink = sinkFactory(sampleRate, channels, bitDepth, bufferSize)
@@ -739,8 +751,11 @@ class SyncAudioPlayer(
         PlayerLog.Audio.i("Mute $reason=$muted, muted by $muteReasons")
     }
 
+    // Under the lock, so a track being replaced cannot miss a change
     private fun applyGain() {
-        audioSink?.setVolume(if (muteReasons.isEmpty()) trackGain else 0f)
+        stateLock.withLock {
+            audioSink?.setVolume(if (muteReasons.isEmpty()) trackGain else 0f)
+        }
     }
 
     /**
@@ -1539,6 +1554,64 @@ class SyncAudioPlayer(
         }
     }
 
+    /** Write to the track, noting a failure for the loop to answer with [rebuildSink]. */
+    private fun writeToSink(track: AudioSink, buffer: ByteArray, offset: Int, size: Int): Int {
+        val written = track.write(buffer, offset, size)
+        if (written < 0) {
+            PlayerLog.Audio.e("AudioTrack write error: $written")
+            sinkFailed = true
+        }
+        return written
+    }
+
+    /**
+     * Replace a track that no longer takes writes. AudioTrack.write() returns
+     * ERROR_DEAD_OBJECT when "the object is no longer valid and needs to be
+     * recreated"; every later write to it fails too.
+     *
+     * The queue is kept and goes back through start gating ([realignQueue]),
+     * which drops what went late meanwhile. While no new track can be had,
+     * this is tried again every [SINK_REBUILD_INTERVAL_US].
+     *
+     * Audio thread only, between writes. The track is created outside
+     * [stateLock], which the main thread takes, as that can be slow.
+     *
+     * @return true if there is a new track to go on with
+     */
+    private fun rebuildSink(): Boolean {
+        val nowUs = nowNs() / 1000
+        lastSinkRebuildAtUs?.let { if (nowUs - it < SINK_REBUILD_INTERVAL_US) return false }
+        lastSinkRebuildAtUs = nowUs
+
+        val failed = stateLock.withLock {
+            resetRequested = true
+            realignQueue()
+            audioSink.also { audioSink = null }
+        }
+        failed?.release()
+
+        val rebuilt = try {
+            sinkFactory(sampleRate, channels, bitDepth, sinkBufferSize)
+        } catch (e: Exception) {
+            PlayerLog.Audio.w("Failed to recreate AudioTrack: $e")
+            return false
+        }
+        val released = stateLock.withLock {
+            if (!isReleased.get()) {
+                audioSink = rebuilt
+                applyGain()
+            }
+            isReleased.get()
+        }
+        if (released) {
+            rebuilt.release()
+            return false
+        }
+        sinkFailed = false
+        PlayerLog.Audio.i("AudioTrack recreated after a write error")
+        return true
+    }
+
     /**
      * Trigger a reanchor: an error too large to correct in place, such as a
      * step in output_delay_ms or the sync offset, or in the time filter.
@@ -1617,6 +1690,8 @@ class SyncAudioPlayer(
      */
     private fun playbackLoopStep(): Long {
         if (isPaused.get()) return STATE_POLL_DELAY_MS
+
+        if (sinkFailed && !rebuildSink()) return STATE_POLL_DELAY_MS
 
         if (resetRequested) {
             // Taken under the lock, so only once the clear that raised it
@@ -1927,17 +2002,14 @@ class SyncAudioPlayer(
                 }
             }
 
-            var written = track.write(pcmData, offset, size)
+            var written = writeToSink(track, pcmData, offset, size)
             repeat(duplicates) {
                 if (written >= 0) {
-                    val dup = track.write(pcmData, offset + size - bytesPerFrame, bytesPerFrame)
+                    val dup = writeToSink(track, pcmData, offset + size - bytesPerFrame, bytesPerFrame)
                     written = if (dup < 0) dup else written + dup
                 }
             }
-            if (written < 0) {
-                PlayerLog.Audio.e("AudioTrack write error: $written")
-                break
-            }
+            if (written < 0) break
             totalWritten += written
             offset += frames * bytesPerFrame
         }
@@ -1952,7 +2024,7 @@ class SyncAudioPlayer(
     private fun writeSilence(track: AudioSink, frames: Long) {
         var remaining = frames * bytesPerFrame
         while (remaining > 0 && !resetRequested) {
-            val written = track.write(silenceBuffer, 0, minOf(remaining, silenceBuffer.size.toLong()).toInt())
+            val written = writeToSink(track, silenceBuffer, 0, minOf(remaining, silenceBuffer.size.toLong()).toInt())
             if (written <= 0) return
             totalFramesWritten.addAndGet((written / bytesPerFrame).toLong())
             remaining -= written
