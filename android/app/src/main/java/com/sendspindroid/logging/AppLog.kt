@@ -77,7 +77,12 @@ object AppLog {
      */
     fun init(context: Context) {
         appContext = context.applicationContext
-        val logsDir = File(context.cacheDir, "logs")
+        // The external files dir, where `adb pull` can read the logs of a
+        // release build: a TV may have no app to share them to. Not every
+        // device has it mounted.
+        val cacheLogs = File(context.cacheDir, "logs")
+        val logsDir = context.getExternalFilesDir("logs") ?: cacheLogs
+        if (logsDir != cacheLogs) cacheLogs.deleteRecursively()
         val w = LogFileWriter(logsDir)
         w.init()
         writer = w

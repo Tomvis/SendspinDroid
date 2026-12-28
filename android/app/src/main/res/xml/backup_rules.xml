@@ -12,4 +12,6 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="sendspin_secure_prefs.xml" />
     <exclude domain="sharedpref" path="sendspin_plain_prefs.xml" />
+    <!-- Debug logs, which belong to this device -->
+    <exclude domain="external" path="logs/" />
 </full-backup-content>

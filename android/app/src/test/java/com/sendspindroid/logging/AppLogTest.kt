@@ -1,7 +1,11 @@
 package com.sendspindroid.logging
 
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -168,5 +172,24 @@ class AppLogTest {
         AppLog.setLevel(LogLevel.INFO)
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         assertEquals("INFO", prefs.getString("log_level", null))
+    }
+
+    @Test
+    fun `logs are kept in the external files dir and shared from there`() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        // FileProvider keeps its roots in a static map, which outlives the
+        // Application of an earlier test
+        val roots = FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
+        (roots.get(null) as MutableMap<*, *>).clear()
+        val cacheLogs = File(ctx.cacheDir, "logs").apply { mkdirs() }
+        File(cacheLogs, "sendspin-log-0.txt").writeText("from before the move")
+
+        AppLog.init(ctx)
+
+        assertTrue(File(ctx.getExternalFilesDir("logs"), "sendspin-log-0.txt").exists())
+        assertFalse(cacheLogs.exists())
+        @Suppress("DEPRECATION")
+        val uri = AppLog.shareIntent(ctx)!!.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+        assertEquals("content", uri.scheme)
     }
 }

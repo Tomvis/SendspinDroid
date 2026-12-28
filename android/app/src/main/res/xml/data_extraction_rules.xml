@@ -2,15 +2,17 @@
 <!--
     Backup and device-transfer rules for Android 12 and higher
     (android:dataExtractionRules). Android 11 and lower reads backup_rules.xml;
-    keep the two in step. See that file for why these two are excluded.
+    keep the two in step. See that file for why these are excluded.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="sendspin_secure_prefs.xml" />
         <exclude domain="sharedpref" path="sendspin_plain_prefs.xml" />
+        <exclude domain="external" path="logs/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="sendspin_secure_prefs.xml" />
         <exclude domain="sharedpref" path="sendspin_plain_prefs.xml" />
+        <exclude domain="external" path="logs/" />
     </device-transfer>
 </data-extraction-rules>
