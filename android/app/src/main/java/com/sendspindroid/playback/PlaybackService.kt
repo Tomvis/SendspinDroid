@@ -2476,10 +2476,6 @@ class PlaybackService : MediaLibraryService() {
      * @param reconnecting Shows "Reconnecting to [serverName]..." instead.
      */
     private fun startForegroundServiceWithNotification(serverName: String? = null, reconnecting: Boolean = false) {
-        // Started as well as bound: a service that is only bound is destroyed
-        // when the activity lets go of its controller, foreground or not.
-        // Refused from the background, where it is already started.
-        runCatching { startService(Intent(this, PlaybackService::class.java)) }
         try {
             val contentText = when {
                 reconnecting -> "Reconnecting to $serverName..."
@@ -2515,6 +2511,14 @@ class PlaybackService : MediaLibraryService() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start foreground service", e)
         }
+        // Started as well as bound: a service that is only bound is destroyed
+        // when the activity lets go of its controller, foreground or not.
+        // Refused from the background, where it is already started.
+        // After startForeground, not before: on Android 11 a plain start
+        // clears the mark startForegroundService left, startForeground then
+        // does not cancel its timeout, and a second startForegroundService
+        // within 10 s has that timeout kill the app.
+        runCatching { startService(Intent(this, PlaybackService::class.java)) }
     }
 
     /**
